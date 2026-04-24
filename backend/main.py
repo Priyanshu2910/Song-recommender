@@ -25,6 +25,8 @@ class SongSearchResult(BaseModel):
     track_name: str
     artists: str
     year: Optional[int] = None
+    image_url: Optional[str] = None
+    preview_url: Optional[str] = None
     spotify_url: Optional[str] = None
 
 class RecommendationResponse(BaseModel):
@@ -49,7 +51,12 @@ class ArtistRecommendation(BaseModel):
 df_clean = None
 features_scaled = None
 knn_model = None
-feature_cols = ['Danceability', 'Energy', 'Valence', 'Acousticness', 'BPM']
+
+# All available audio features for better recommendations
+feature_cols = [
+    'Danceability', 'Energy', 'Valence', 'Acousticness', 'BPM',
+    'Loudness', 'Speechiness', 'Instrumentalness', 'Liveness'
+]
 
 # ============================================
 # iTunes Enrichment (no API key needed!)
@@ -143,16 +150,21 @@ def load_model():
 
     # ── Rename Kaggle columns → internal names ──────────────────────
     df = df.rename(columns={
-        'name':         'track_name',
-        'tempo':        'BPM',
-        'energy':       'Energy',
-        'danceability': 'Danceability',
-        'valence':      'Valence',
-        'acousticness': 'Acousticness',
+        'name':             'track_name',
+        'tempo':            'BPM',
+        'energy':           'Energy',
+        'danceability':     'Danceability',
+        'valence':          'Valence',
+        'acousticness':     'Acousticness',
+        'loudness':         'Loudness',
+        'speechiness':      'Speechiness',
+        'instrumentalness': 'Instrumentalness',
+        'liveness':         'Liveness',
     })
 
     # ── Convert numeric columns ──────────────────────────────────────
-    for col in ['BPM', 'Energy', 'Danceability', 'Valence', 'Acousticness', 'year']:
+    for col in ['BPM', 'Energy', 'Danceability', 'Valence', 'Acousticness',
+                'Loudness', 'Speechiness', 'Instrumentalness', 'Liveness', 'year']:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors='coerce')
 
@@ -185,11 +197,26 @@ def load_model():
     scaler = StandardScaler()
     features_scaled = scaler.fit_transform(df_clean[feature_cols])
 
+    # ── Apply feature weights ─────────────────────────────────────────
+    # Higher weight = more influence on recommendations
+    feature_weights = np.array([
+        3.0,  # Danceability
+        3.0,  # Energy
+        3.0,  # Valence
+        2.5,  # Acousticness
+        2.0,  # BPM
+        1.5,  # Loudness
+        1.0,  # Speechiness
+        1.0,  # Instrumentalness
+        0.5,  # Liveness
+    ])
+    features_scaled = features_scaled * feature_weights
+
     knn_model = NearestNeighbors(
         n_neighbors=min(1000, len(df_clean)),
         metric='euclidean',
-        algorithm='ball_tree',  # faster for large datasets
-        n_jobs=-1               # use all CPU cores
+        algorithm='ball_tree',
+        n_jobs=-1
     )
     knn_model.fit(features_scaled)
 
@@ -232,8 +259,8 @@ def root():
 
 
 @app.get("/search", response_model=List[SongSearchResult])
-def search_songs(q: str = Query(..., min_length=1)):
-    """Search for songs by name."""
+async def search_songs(q: str = Query(..., min_length=1)):
+    """Search for songs by name — now enriched with iTunes preview + art."""
     if df_clean is None:
         raise HTTPException(status_code=500, detail="Model not loaded")
 
@@ -244,11 +271,18 @@ def search_songs(q: str = Query(..., min_length=1)):
     results = []
     for idx, row in matches.head(10).iterrows():
         spotify_id = row.get('spotify_id', '')
+        primary    = get_primary_artist(row['artists'])
+
+        # Enrich with iTunes so the frontend gets preview_url immediately
+        itunes = await get_itunes_data(row['track_name'], primary)
+
         results.append({
             "id":          int(idx),
             "track_name":  row['track_name'],
             "artists":     row['artists'],
             "year":        int(row['year']) if 'year' in row and pd.notna(row['year']) else None,
+            "image_url":   itunes["image_url"],
+            "preview_url": itunes["preview_url"],
             "spotify_url": f"https://open.spotify.com/track/{spotify_id}" if spotify_id else None,
         })
 
@@ -258,14 +292,14 @@ def search_songs(q: str = Query(..., min_length=1)):
 
 @app.get("/recommend/{song_id}", response_model=List[RecommendationResponse])
 async def get_recommendations(song_id: int, n: int = 10):
-    """Get recommendations for a song ID, enriched with iTunes album art."""
+    """Get recommendations for a song ID, enriched with iTunes album art + preview."""
     if df_clean is None or knn_model is None:
         raise HTTPException(status_code=500, detail="Model not loaded")
 
     if song_id < 0 or song_id >= len(df_clean):
         raise HTTPException(status_code=404, detail=f"Song ID {song_id} not found")
 
-    original_song        = df_clean.iloc[song_id]
+    original_song         = df_clean.iloc[song_id]
     original_artist_clean = original_song['artist_clean']
 
     print(f"\n🎵 Recommendations for: {original_song['track_name']} - {original_song['artists']}")
@@ -338,7 +372,7 @@ async def discover_artists(artist: str = Query(...), n: int = 8):
 
     avg_features = artist_songs[feature_cols].mean()
 
-    sample_df  = df_clean.sample(n=min(5000, len(df_clean)), random_state=42)
+    sample_df   = df_clean.sample(n=min(5000, len(df_clean)), random_state=42)
     other_songs = sample_df[
         ~sample_df['artist_clean'].str.contains(artist_clean, na=False, regex=False)
     ].copy()

@@ -15,6 +15,13 @@ interface Song {
   popularity?: number;
 }
 
+interface ArtistResult {
+  artist: string;
+  song: string;
+  similarity: number;
+  image_url?: string;
+}
+
 interface WaveformProps {
   progress: number;
   onSeek: (p: number) => void;
@@ -28,6 +35,11 @@ interface SongCardProps {
   song: Song;
   active: boolean;
   onClick: () => void;
+  style?: CSSProperties;
+}
+
+interface ArtistCardProps {
+  result: ArtistResult;
   style?: CSSProperties;
 }
 
@@ -143,18 +155,6 @@ const STYLES = `
   .search-item-meta { font-size: 10.5px; color: var(--ink3); margin-top: 2px; }
 
   .header-actions { margin-left: auto; display: flex; align-items: center; gap: 14px; }
-
-  .avatar {
-    width: 30px; height: 30px; border-radius: 50%;
-    background: var(--ink); display: flex; align-items: center; justify-content: center;
-    font-size: 13px; cursor: pointer;
-  }
-
-  .icon-btn {
-    background: none; border: none; cursor: pointer;
-    color: var(--ink3); font-size: 15px; padding: 4px; transition: color 0.2s;
-  }
-  .icon-btn:hover { color: var(--ink); }
 
   .body { display: flex; min-height: 600px; position: relative; z-index: 15; }
 
@@ -319,6 +319,79 @@ const STYLES = `
   .song-pct { font-size: 9.5px; color: var(--ink3); flex-shrink: 0; letter-spacing: 0.3px; }
   .song-card.active .song-pct { color: rgba(255,255,255,0.5); }
 
+  /* ── Artist Discovery ── */
+  .discover-wrap { display: flex; flex-direction: column; gap: 24px; }
+
+  .discover-search-row { display: flex; gap: 10px; }
+
+  .discover-input {
+    flex: 1;
+    padding: 10px 18px;
+    border: 1.5px solid var(--border);
+    border-radius: 24px;
+    background: var(--bg);
+    font-family: 'DM Mono', monospace;
+    font-size: 12px;
+    color: var(--ink);
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .discover-input::placeholder { color: var(--ink3); }
+  .discover-input:focus { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(26,24,20,0.06); }
+
+  .discover-btn {
+    padding: 10px 20px;
+    border-radius: 24px;
+    border: 1.5px solid var(--ink);
+    background: var(--ink);
+    color: white;
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+  .discover-btn:hover { opacity: 0.8; }
+  .discover-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .artists-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+  }
+
+  .artist-card {
+    display: flex; flex-direction: column;
+    border-radius: 14px; overflow: hidden;
+    border: 1.5px solid var(--border);
+    background: var(--surface);
+    transition: all 0.18s;
+    animation: fadeUp 0.3s ease both;
+  }
+  .artist-card:hover { border-color: var(--ink); box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+
+  .artist-img {
+    width: 100%; aspect-ratio: 1;
+    background: var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 40px; overflow: hidden;
+  }
+  .artist-img img { width: 100%; height: 100%; object-fit: cover; }
+
+  .artist-info { padding: 12px 14px; }
+  .artist-name {
+    font-size: 12px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    letter-spacing: 0.2px;
+  }
+  .artist-song {
+    font-size: 10px; color: var(--ink3); margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .artist-pct {
+    font-size: 9.5px; color: var(--ink3); margin-top: 6px; letter-spacing: 0.3px;
+  }
+
   .empty-state {
     display: flex; flex-direction: column; align-items: center;
     justify-content: center; height: 100%; gap: 14px; min-height: 400px;
@@ -353,56 +426,53 @@ const STYLES = `
   @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
   .shimmer-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+  .shimmer-artist { border-radius: 14px; overflow: hidden; border: 1.5px solid var(--border); }
 
   .main-content::-webkit-scrollbar { width: 4px; }
   .main-content::-webkit-scrollbar-track { background: transparent; }
   .main-content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .preview-badge {
+    font-size: 9px; color: var(--ink3); text-align: center;
+    margin-top: 6px; letter-spacing: 0.5px;
+  }
+
+  .error-msg {
+    font-size: 11px; color: #c0392b; text-align: center; padding: 20px 0;
+  }
 `;
 
-// ── Wave heights (static so they don't re-randomize) ─────────────────────────
 const WAVE_HEIGHTS: number[] = Array.from({ length: 38 }, (_, i) =>
   8 + Math.sin(i * 0.55) * 7 + Math.sin(i * 1.2) * 4 + Math.sin(i * 2.3) * 2
 );
+const PREVIEW_DURATION = 30;
 
-// ── Waveform ──────────────────────────────────────────────────────────────────
 function Waveform({ progress, onSeek }: WaveformProps) {
   return (
-    <div
-      className="waveform"
-      onClick={(e: React.MouseEvent<HTMLDivElement>) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        onSeek((e.clientX - rect.left) / rect.width);
-      }}
-    >
+    <div className="waveform" onClick={(e: React.MouseEvent<HTMLDivElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      onSeek((e.clientX - rect.left) / rect.width);
+    }}>
       {WAVE_HEIGHTS.map((h, i) => (
-        <div
-          key={i}
-          className="wave-bar"
-          style={{
-            width: 3,
-            height: h,
-            background: i / WAVE_HEIGHTS.length < progress ? "var(--ink)" : "var(--border)",
-          }}
-        />
+        <div key={i} className="wave-bar" style={{
+          width: 3, height: h,
+          background: i / WAVE_HEIGHTS.length < progress ? "var(--ink)" : "var(--border)",
+        }} />
       ))}
     </div>
   );
 }
 
-// ── Vinyl Record ──────────────────────────────────────────────────────────────
 function VinylRecord({ spinning }: VinylProps) {
   return (
     <div className={`vinyl ${spinning ? "spinning" : ""}`}>
       {[55, 70, 85, 100, 115, 130, 145, 160, 175, 190].map((r) => (
-        <div
-          key={r}
-          style={{
-            position: "absolute", top: "50%", left: "50%",
-            width: r, height: r, borderRadius: "50%",
-            border: "1px solid rgba(255,255,255,0.035)",
-            transform: "translate(-50%,-50%)",
-          }}
-        />
+        <div key={r} style={{
+          position: "absolute", top: "50%", left: "50%",
+          width: r, height: r, borderRadius: "50%",
+          border: "1px solid rgba(255,255,255,0.035)",
+          transform: "translate(-50%,-50%)",
+        }} />
       ))}
       <div className="vinyl-label">
         <div className="vinyl-dot" />
@@ -412,51 +482,53 @@ function VinylRecord({ spinning }: VinylProps) {
   );
 }
 
-// ── Song Card ─────────────────────────────────────────────────────────────────
 function SongCard({ song, active, onClick, style }: SongCardProps) {
   const artist = song.artists?.replace(/[\[\]'"]/g, "").split(",")[0].trim();
   return (
     <div className={`song-card ${active ? "active" : ""}`} onClick={onClick} style={style}>
       <div className="song-art">
-        {song.image_url ? (
-          <img
-            src={song.image_url}
-            alt=""
-            onError={(e: React.SyntheticEvent<HTMLImageElement>) => {
-              e.currentTarget.style.display = "none";
-            }}
-          />
-        ) : "🎵"}
+        {song.image_url
+          ? <img src={song.image_url} alt="" onError={(e: React.SyntheticEvent<HTMLImageElement>) => { e.currentTarget.style.display = "none"; }} />
+          : "🎵"}
       </div>
       <div className="song-info">
         <div className="song-name">{song.track_name}</div>
         <div className="song-artist">{artist}</div>
       </div>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4, flexShrink: 0 }}>
-        {song.similarity !== undefined && (
-          <div className="song-pct">{Math.round(song.similarity * 100)}%</div>
-        )}
+        {song.similarity !== undefined && <div className="song-pct">{Math.round(song.similarity * 100)}%</div>}
         {song.spotify_url && (
-          <a
-            href={song.spotify_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={e => e.stopPropagation()}
-            style={{
-              fontSize: 9, color: active ? "#1DB954" : "#1DB954",
-              textDecoration: "none", letterSpacing: 0.5,
-              fontWeight: 600, opacity: 0.85,
-            }}
-          >
+          <a href={song.spotify_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+            style={{ fontSize: 9, color: "#1DB954", textDecoration: "none", letterSpacing: 0.5, fontWeight: 600, opacity: 0.85 }}>
             ▶ Spotify
           </a>
+        )}
+        {song.preview_url && (
+          <div style={{ fontSize: 8, color: active ? "rgba(255,255,255,0.4)" : "var(--ink3)", letterSpacing: 0.3 }}>♪ preview</div>
         )}
       </div>
     </div>
   );
 }
 
-// ── Shimmer ───────────────────────────────────────────────────────────────────
+function ArtistCard({ result, style }: ArtistCardProps) {
+  const name = result.artist?.replace(/[\[\]'"]/g, "").split(",")[0].trim();
+  return (
+    <div className="artist-card" style={style}>
+      <div className="artist-img">
+        {result.image_url
+          ? <img src={result.image_url} alt="" onError={(e: React.SyntheticEvent<HTMLImageElement>) => { e.currentTarget.style.display = "none"; }} />
+          : "🎤"}
+      </div>
+      <div className="artist-info">
+        <div className="artist-name">{name}</div>
+        <div className="artist-song">♪ {result.song}</div>
+        <div className="artist-pct">{Math.round(result.similarity * 100)}% match</div>
+      </div>
+    </div>
+  );
+}
+
 function ShimmerCard() {
   return (
     <div className="shimmer-card">
@@ -469,8 +541,23 @@ function ShimmerCard() {
   );
 }
 
-// ── Main App ──────────────────────────────────────────────────────────────────
+function ShimmerArtist() {
+  return (
+    <div className="shimmer-artist">
+      <div className="shimmer" style={{ width: "100%", aspectRatio: "1" }} />
+      <div style={{ padding: "12px 14px" }}>
+        <div className="shimmer" style={{ height: 11, width: "70%", marginBottom: 6 }} />
+        <div className="shimmer" style={{ height: 9, width: "50%", marginBottom: 6 }} />
+        <div className="shimmer" style={{ height: 9, width: "30%" }} />
+      </div>
+    </div>
+  );
+}
+
 export default function MusicApp() {
+  const [activeTab, setActiveTab] = useState<"home" | "discover">("home");
+
+  // Home state
   const [query, setQuery]           = useState<string>("");
   const [searchResults, setResults] = useState<Song[]>([]);
   const [showDrop, setShowDrop]     = useState<boolean>(false);
@@ -481,88 +568,116 @@ export default function MusicApp() {
   const [isPlaying, setPlaying]     = useState<boolean>(false);
   const [progress, setProgress]     = useState<number>(0);
   const [loading, setLoading]       = useState<boolean>(false);
-  const dropRef = useRef<HTMLDivElement>(null);
+
+  // Discover state
+  const [artistQuery, setArtistQuery]         = useState<string>("");
+  const [artistResults, setArtistResults]     = useState<ArtistResult[]>([]);
+  const [discoverLoading, setDiscoverLoading] = useState<boolean>(false);
+  const [discoverError, setDiscoverError]     = useState<string>("");
+
+  const dropRef  = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Close dropdown on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (dropRef.current && !dropRef.current.contains(e.target as Node)) {
-        setShowDrop(false);
-      }
+      if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false);
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  // Audio playback
-  const playAudio = useCallback((song: Song) => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-    if (song.preview_url) {
-      const audio = new Audio(song.preview_url);
-      audioRef.current = audio;
-      audio.play().catch(() => {});
-      audio.ontimeupdate = () => {
-        setProgress(audio.duration ? audio.currentTime / audio.duration : 0);
-      };
-      audio.onended = () => setPlaying(false);
-    }
+  useEffect(() => {
+    return () => { if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; } };
   }, []);
 
-  // Search debounce
+  const playAudio = useCallback((song: Song) => {
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
+    if (!song.preview_url) { setPlaying(false); setProgress(0); return; }
+    const audio = new Audio(song.preview_url);
+    audioRef.current = audio;
+    audio.play().catch(() => setPlaying(false));
+    audio.ontimeupdate = () => { if (audio.duration) setProgress(audio.currentTime / audio.duration); };
+    audio.onended = () => { setPlaying(false); setProgress(0); };
+    audio.onerror = () => { setPlaying(false); setProgress(0); };
+  }, []);
+
+  const handleSeek = useCallback((p: number) => {
+    setProgress(p);
+    if (audioRef.current && audioRef.current.duration) audioRef.current.currentTime = p * audioRef.current.duration;
+  }, []);
+
   useEffect(() => {
-    if (!query.trim()) { setResults([]); return; }
+    if (!query.trim()) { setResults([]); setShowDrop(false); return; }
     const id = setTimeout(async () => {
       setSearching(true);
       try {
         const r = await fetch(`${API_BASE}/search?q=${encodeURIComponent(query)}`);
-        setResults(await r.json());
-        setShowDrop(true);
-      } catch {
-        setResults([]);
-      }
+        const data = await r.json();
+        setResults(data); setShowDrop(data.length > 0);
+      } catch { setResults([]); }
       setSearching(false);
     }, 350);
     return () => clearTimeout(id);
   }, [query]);
 
   const pickSong = useCallback(async (song: Song) => {
-    setSelected(song);
-    setActive(song);
-    setPlaying(true);
-    setProgress(0);
-    setShowDrop(false);
-    setQuery("");
-    setResults([]);
-    setLoading(true);
-    setRecs([]);
-    playAudio(song);
+    setSelected(song); setActive(song); setPlaying(false);
+    setProgress(0); setShowDrop(false); setQuery(""); setResults([]);
+    setLoading(true); setRecs([]);
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
     try {
       const r = await fetch(`${API_BASE}/recommend/${song.id}?n=12`);
-      setRecs(await r.json());
-    } catch {
-      setRecs([]);
-    }
+      const recs: Song[] = await r.json();
+      setRecs(recs);
+      const playable = recs.find(r => r.preview_url);
+      if (playable) {
+        const songToPlay = { ...song, preview_url: playable.preview_url, image_url: playable.image_url || song.image_url };
+        setSelected(songToPlay); setActive(songToPlay); setPlaying(true);
+        playAudio(songToPlay);
+      }
+    } catch { setRecs([]); }
     setLoading(false);
   }, [playAudio]);
 
+  const togglePlay = useCallback(() => {
+    if (!audioRef.current) {
+      if (activeSong?.preview_url) { playAudio(activeSong); setPlaying(true); }
+      return;
+    }
+    if (isPlaying) { audioRef.current.pause(); setPlaying(false); }
+    else { audioRef.current.play().catch(() => setPlaying(false)); setPlaying(true); }
+  }, [isPlaying, activeSong, playAudio]);
+
+  const pickRecommendation = useCallback((song: Song) => {
+    setActive(song); setProgress(0);
+    if (song.preview_url) { setPlaying(true); playAudio(song); }
+    else { setPlaying(false); if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; } }
+  }, [playAudio]);
+
+  const discoverArtists = useCallback(async () => {
+    if (!artistQuery.trim()) return;
+    setDiscoverLoading(true); setDiscoverError(""); setArtistResults([]);
+    try {
+      const r = await fetch(`${API_BASE}/discover-artists?artist=${encodeURIComponent(artistQuery)}&n=8`);
+      if (!r.ok) {
+        const err = await r.json();
+        setDiscoverError(err.detail || "Artist not found. Try a different name.");
+      } else {
+        setArtistResults(await r.json());
+      }
+    } catch { setDiscoverError("Could not connect to the server."); }
+    setDiscoverLoading(false);
+  }, [artistQuery]);
+
   const formatTime = (p: number) => {
-    const total = 215;
-    const cur = Math.round(p * total);
+    const cur = Math.round(p * PREVIEW_DURATION);
     const fmt = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    return { cur: fmt(cur), total: fmt(total) };
+    return { cur: fmt(cur), total: fmt(PREVIEW_DURATION) };
   };
 
   const { cur, total } = formatTime(progress);
-  const artist = selectedSong?.artists?.replace(/[\[\]'"]/g, "").split(",")[0].trim() ?? "";
-
-  const navItems: { icon: string; active?: boolean }[] = [
-    { icon: "⌂", active: true },
-    { icon: "♡" }, { icon: "♪" }, { icon: "◎" }, { icon: "⚙" }, { icon: "◈" },
-  ];
+  const displaySong = activeSong || selectedSong;
+  const artist = displaySong?.artists?.replace(/[\[\]'"]/g, "").split(",")[0].trim() ?? "";
 
   return (
     <>
@@ -572,159 +687,163 @@ export default function MusicApp() {
           {/* Header */}
           <div className="header">
             <div className="logo">MUSIC2D</div>
-            <div className="search-wrap" ref={dropRef}>
-              <span className="search-icon">⌕</span>
-              <input
-                className="search-input"
-                value={query}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)}
-                onFocus={() => searchResults.length && setShowDrop(true)}
-                placeholder="Search for songs, artists..."
-              />
-              {searching && (
-                <span style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", fontSize: 10, color: "var(--ink3)" }}>···</span>
-              )}
-              {showDrop && searchResults.length > 0 && (
-                <div className="search-dropdown">
-                  {searchResults.map((s) => (
-                    <div key={s.id} className="search-item" onClick={() => pickSong(s)}>
-                      <div className="search-item-name">{s.track_name}</div>
-                      <div className="search-item-meta">
-                        {s.artists?.replace(/[\[\]'"]/g, "").split(",")[0].trim()}
-                        {s.year ? ` · ${s.year}` : ""}
+            {activeTab === "home" && (
+              <div className="search-wrap" ref={dropRef}>
+                <span className="search-icon">⌕</span>
+                <input
+                  className="search-input" value={query}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)}
+                  onFocus={() => searchResults.length > 0 && setShowDrop(true)}
+                  placeholder="Search for songs, artists..."
+                />
+                {searching && <span style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", fontSize: 10, color: "var(--ink3)" }}>···</span>}
+                {showDrop && searchResults.length > 0 && (
+                  <div className="search-dropdown">
+                    {searchResults.map((s) => (
+                      <div key={s.id} className="search-item" onClick={() => pickSong(s)}>
+                        <div className="search-item-name">{s.track_name}</div>
+                        <div className="search-item-meta">
+                          {s.artists?.replace(/[\[\]'"]/g, "").split(",")[0].trim()}
+                          {s.year ? ` · ${s.year}` : ""}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="header-actions">
-              <button className="icon-btn">✉</button>
-              <button className="icon-btn">🔔</button>
-              <div className="avatar">👤</div>
-            </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="header-actions"></div>
           </div>
 
           {/* Body */}
           <div className="body">
             {/* Sidebar */}
             <div className="sidebar">
-              {navItems.map(({ icon, active }, i) => (
-                <div key={i} className={`nav-icon ${active ? "active" : ""}`}>{icon}</div>
-              ))}
+              <div className={`nav-icon ${activeTab === "home" ? "active" : ""}`} onClick={() => setActiveTab("home")} title="Home">⌂</div>
+              <div className={`nav-icon ${activeTab === "discover" ? "active" : ""}`} onClick={() => setActiveTab("discover")} title="Discover Artists">♫</div>
             </div>
 
             {/* Player */}
             <div className="player-panel">
               <div className="vinyl-stage">
-                {selectedSong?.image_url && (
-                  <img className="vinyl-bg-art" src={selectedSong.image_url} alt="" />
-                )}
+                {displaySong?.image_url && <img className="vinyl-bg-art" src={displaySong.image_url} alt="" />}
                 <VinylRecord spinning={isPlaying} />
               </div>
-
               <div>
-                <div className="now-playing-title">
-                  {selectedSong ? selectedSong.track_name : "Select a Song"}
-                </div>
+                <div className="now-playing-title">{displaySong ? displaySong.track_name : "Select a Song"}</div>
                 {artist && <div className="now-playing-tag">{artist.toUpperCase()}</div>}
               </div>
-
               <div>
                 <div className="progress-row">
                   <span className="time-label">{cur}</span>
-                  <Waveform progress={progress} onSeek={setProgress} />
+                  <Waveform progress={progress} onSeek={handleSeek} />
                   <span className="time-label" style={{ textAlign: "right" }}>{total}</span>
                 </div>
+                {displaySong?.preview_url && <div className="preview-badge">30s iTunes preview</div>}
                 <div className="controls" style={{ marginTop: 16 }}>
                   <button className="ctrl-btn sm">⤢</button>
-                  <button className="ctrl-btn md" onClick={() => setProgress(0)}>⏮</button>
-                  <button className="ctrl-btn lg" onClick={() => {
-                    if (audioRef.current) {
-                      if (isPlaying) { audioRef.current.pause(); setPlaying(false); }
-                      else { audioRef.current.play().catch(() => {}); setPlaying(true); }
-                    } else if (selectedSong?.preview_url) {
-                      playAudio(selectedSong); setPlaying(true);
-                    }
-                  }}>
-                    {isPlaying ? "⏸" : "▶"}
-                  </button>
+                  <button className="ctrl-btn md" onClick={() => { setProgress(0); if (audioRef.current) audioRef.current.currentTime = 0; }}>⏮</button>
+                  <button className="ctrl-btn lg" onClick={togglePlay}>{isPlaying ? "⏸" : "▶"}</button>
                   <button className="ctrl-btn md">⏭</button>
                   <button className="ctrl-btn sm">⇄</button>
                 </div>
-                {selectedSong?.spotify_url && (
-                  <a
-                    href={selectedSong.spotify_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                      gap: 6, marginTop: 14, padding: "8px 0",
-                      borderRadius: 24, background: "#1DB954", color: "white",
-                      fontSize: 11, fontFamily: "'DM Mono', monospace",
-                      letterSpacing: 1, textDecoration: "none",
-                      fontWeight: 500, transition: "opacity 0.2s",
-                    }}
+                {displaySong?.spotify_url && (
+                  <a href={displaySong.spotify_url} target="_blank" rel="noopener noreferrer"
+                    style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 14, padding: "8px 0", borderRadius: 24, background: "#1DB954", color: "white", fontSize: 11, fontFamily: "'DM Mono', monospace", letterSpacing: 1, textDecoration: "none", fontWeight: 500, transition: "opacity 0.2s" }}
                     onMouseEnter={e => (e.currentTarget.style.opacity = "0.85")}
-                    onMouseLeave={e => (e.currentTarget.style.opacity = "1")}
-                  >
+                    onMouseLeave={e => (e.currentTarget.style.opacity = "1")}>
                     ▶ LISTEN ON SPOTIFY
                   </a>
                 )}
-                {selectedSong && !selectedSong.preview_url && (
-                  <div style={{ fontSize: 10, color: "var(--ink3)", textAlign: "center", marginTop: 10 }}>
-                    No preview available
-                  </div>
+                {displaySong && !displaySong.preview_url && (
+                  <div style={{ fontSize: 10, color: "var(--ink3)", textAlign: "center", marginTop: 10 }}>No preview available</div>
                 )}
               </div>
             </div>
 
             {/* Main content */}
             <div className="main-content">
-              {!selectedSong ? (
-                <div className="empty-state">
-                  <div className="empty-vinyl">🎵</div>
-                  <div className="empty-title">What are you feeling?</div>
-                  <div className="empty-sub">
-                    Search for any song and we'll find music that matches its energy, mood, and vibe.
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="section-header">
-                    <div>
-                      <div className="section-title">Similar Songs</div>
-                      <div className="section-subtitle">matched by · energy · danceability · mood · tempo</div>
-                    </div>
-                    {!loading && recommendations.length > 0 && (
-                      <span className="view-all">{recommendations.length} tracks</span>
-                    )}
-                  </div>
 
-                  {loading ? (
-                    <div className="songs-grid">
-                      {Array.from({ length: 12 }).map((_, i) => <ShimmerCard key={i} />)}
+              {/* HOME TAB */}
+              {activeTab === "home" && (
+                <>
+                  {!selectedSong ? (
+                    <div className="empty-state">
+                      <div className="empty-vinyl">🎵</div>
+                      <div className="empty-title">What are you feeling?</div>
+                      <div className="empty-sub">Search for any song and we'll find music that matches its energy, mood, and vibe.</div>
                     </div>
                   ) : (
-                    <div className="songs-grid">
-                      {recommendations.map((song, i) => (
-                        <SongCard
-                          key={i}
-                          song={song}
-                          active={activeSong?.track_name === song.track_name}
-                          style={{ animationDelay: `${i * 40}ms` }}
-                          onClick={() => { setActive(song); setPlaying(true); setProgress(0); }}
-                        />
-                      ))}
-                      {recommendations.length === 0 && (
-                        <div style={{ gridColumn: "1/-1", textAlign: "center", color: "var(--ink3)", fontSize: 12, padding: "40px 0" }}>
-                          No recommendations found. Try a different song.
+                    <>
+                      <div className="section-header">
+                        <div>
+                          <div className="section-title">Similar Songs</div>
+                          <div className="section-subtitle">matched by · energy · danceability · mood · tempo</div>
+                        </div>
+                        {!loading && recommendations.length > 0 && <span className="view-all">{recommendations.length} tracks</span>}
+                      </div>
+                      {loading ? (
+                        <div className="songs-grid">{Array.from({ length: 12 }).map((_, i) => <ShimmerCard key={i} />)}</div>
+                      ) : (
+                        <div className="songs-grid">
+                          {recommendations.map((song, i) => (
+                            <SongCard key={i} song={song}
+                              active={activeSong?.track_name === song.track_name}
+                              style={{ animationDelay: `${i * 40}ms` }}
+                              onClick={() => pickRecommendation(song)} />
+                          ))}
+                          {recommendations.length === 0 && (
+                            <div style={{ gridColumn: "1/-1", textAlign: "center", color: "var(--ink3)", fontSize: 12, padding: "40px 0" }}>
+                              No recommendations found. Try a different song.
+                            </div>
+                          )}
                         </div>
                       )}
-                    </div>
+                    </>
                   )}
                 </>
               )}
+
+              {/* DISCOVER TAB */}
+              {activeTab === "discover" && (
+                <div className="discover-wrap">
+                  <div className="section-header">
+                    <div>
+                      <div className="section-title">Discover Artists</div>
+                      <div className="section-subtitle">find artists with a similar sound</div>
+                    </div>
+                  </div>
+                  <div className="discover-search-row">
+                    <input
+                      className="discover-input"
+                      value={artistQuery}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setArtistQuery(e.target.value)}
+                      onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === "Enter") discoverArtists(); }}
+                      placeholder="Enter an artist name e.g. Ed Sheeran..."
+                    />
+                    <button className="discover-btn" onClick={discoverArtists} disabled={discoverLoading || !artistQuery.trim()}>
+                      {discoverLoading ? "···" : "DISCOVER"}
+                    </button>
+                  </div>
+                  {discoverError && <div className="error-msg">{discoverError}</div>}
+                  {discoverLoading ? (
+                    <div className="artists-grid">{Array.from({ length: 8 }).map((_, i) => <ShimmerArtist key={i} />)}</div>
+                  ) : artistResults.length > 0 ? (
+                    <div className="artists-grid">
+                      {artistResults.map((r, i) => (
+                        <ArtistCard key={i} result={r} style={{ animationDelay: `${i * 50}ms` }} />
+                      ))}
+                    </div>
+                  ) : !discoverError ? (
+                    <div className="empty-state">
+                      <div className="empty-vinyl">🎤</div>
+                      <div className="empty-title">Find Your Sound</div>
+                      <div className="empty-sub">Type an artist name above and discover others with a similar musical style.</div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
             </div>
           </div>
         </div>
